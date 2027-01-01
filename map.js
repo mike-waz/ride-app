@@ -30,8 +30,8 @@ function style(key) {
       { id: 'gates', type: 'circle', source: 'gates', minzoom: 13, paint: { 'circle-radius': 5, 'circle-color': '#FFFFFF', 'circle-stroke-color': '#2B3236', 'circle-stroke-width': 2.5 } },
       { id: 'pins', type: 'circle', source: 'pins', paint: { 'circle-radius': 8, 'circle-color': '#6A3F5E', 'circle-stroke-color': '#FFFFFF', 'circle-stroke-width': 3 } },
       ...(key ? [
-        { id: 'road-name', type: 'symbol', ...t, 'source-layer': 'roads', minzoom: 12, filter: seen, layout: { 'symbol-placement': 'line', 'symbol-spacing': 260, 'text-field': ['get', 'name'], 'text-font': font, 'text-size': w(12, 12, 15, 16.5), 'text-offset': [0, -1.05], 'text-max-angle': 35, 'text-padding': 6 }, paint: halo },
-        { id: 'town', type: 'symbol', ...t, 'source-layer': 'places', filter: ['==', ['get', 'kind'], 'locality'], layout: { 'text-field': ['get', 'name'], 'text-font': font, 'text-size': w(9, 13, 14, 20) }, paint: { ...halo, 'text-color': '#2B3236' } },
+        { id: 'road-name', type: 'symbol', ...t, 'source-layer': 'roads', minzoom: 12, filter: seen, layout: { 'symbol-placement': 'line', 'symbol-spacing': 260, 'text-field': ['get', 'name'], 'text-font': font, 'text-letter-spacing': -0.02, 'text-size': w(12, 12, 15, 16.5), 'text-offset': [0, -1.05], 'text-max-angle': 35, 'text-padding': 6 }, paint: halo },
+        { id: 'town', type: 'symbol', ...t, 'source-layer': 'places', filter: ['==', ['get', 'kind'], 'locality'], layout: { 'text-field': ['get', 'name'], 'text-font': font, 'text-letter-spacing': -0.02, 'text-size': w(9, 13, 14, 20) }, paint: { ...halo, 'text-color': '#2B3236' } },
       ] : [])] };
 }
 export class RideMap {
