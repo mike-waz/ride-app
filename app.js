@@ -22,22 +22,26 @@ const mic = s => svg(s, s, '0 0 24 24', '<rect x="8.5" y="2" width="7" height="1
 const camera = s => svg(s, s, '0 0 24 24', '<path d="M3 8a2 2 0 0 1 2-2h3l1.5-2.5h5L16 6h3a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="13" r="3.6" stroke="currentColor" stroke-width="2"/>');
 
 // ---------- sound
-let ac, muted = false, voice = null;
+let ac, talk = false, voice = null; // talk: also speak turns and surfaces. Off-route lines are always spoken.
 function unlockSound() { // phones only allow sound after a tap
   try { ac ??= new (window.AudioContext || window.webkitAudioContext)(); ac.resume(); } catch {}
   try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); } catch {}
 }
-const TONES = { off: [[880, 0, .16], [587, .18, .16], [880, .36, .16], [587, .54, .3]], back: [[523, 0, .12], [784, .14, .25]], turn: [[660, 0, .1]], start: [[784, 0, .1]], stop: [[523, 0, .12]] };
-function tone(name) {
-  if (!ac || (muted && name !== 'off')) return 0; ac.resume?.(); let end = 0;
-  for (const [f, at, len] of TONES[name]) { const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime + at; o.type = name === 'off' ? 'square' : 'sine'; o.frequency.value = f;
-    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(name === 'off' ? .5 : .4, t + .01); g.gain.setValueAtTime(name === 'off' ? .5 : .4, t + len - .03); g.gain.linearRampToValueAtTime(0, t + len); o.connect(g).connect(ac.destination); o.start(t); o.stop(t + len); end = Math.max(end, at + len); }
+const TONES = { off: [[880, 0, .16], [587, .18, .16], [880, .36, .16], [587, .54, .3]], back: [[523, 0, .1], [659, .11, .1], [784, .22, .1], [1047, .33, .28]],
+  left: [[880, 0, .15], [523, .17, .24]], right: [[523, 0, .15], [880, .17, .24]], around: [[659, 0, .11], [659, .16, .11], [659, .32, .2]], start: [[784, 0, .1]], stop: [[523, 0, .12]] };
+function tone(name, times = 1) {
+  (window.__tones ??= []).push(times > 1 ? `${name} x${times}` : name);
+  if (!ac) return 0; ac.resume?.(); let end = 0; const one = TONES[name], gap = one.at(-1)[1] + one.at(-1)[2] + .16;
+  for (const [f, at, len] of Array.from({ length: times }, (_, i) => one.map(([f, a, l]) => [f, a + i * gap, l])).flat()) { const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime + at; o.type = name === 'off' ? 'square' : 'triangle'; o.frequency.value = f;
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(name === 'off' ? .5 : .7, t + .01); g.gain.setValueAtTime(name === 'off' ? .5 : .7, t + len - .03); g.gain.linearRampToValueAtTime(0, t + len); o.connect(g).connect(ac.destination); o.start(t); o.stop(t + len); end = Math.max(end, at + len); }
   return end;
 }
-function say(text, name = 'turn', urgent = false) {
+// A turn plays its sound once as a heads-up and twice at the turn. Words follow only if voice is on.
+function turnCue(e) { const n = e.far ? 1 : 2; talk && !S.rec ? say(e.say, e.side, false, n) : tone(e.side, n); }
+function say(text, name, urgent = false, times = 1) {
   (window.__said ??= []).push(text);
   if (S?.rec && !urgent) return;
-  const wait = tone(name), ride = S; if (muted && !urgent) return;
+  const wait = name ? tone(name, times) : 0, ride = S;
   setTimeout(() => { if (S !== ride || ride?.ending) return; /* ended meanwhile: stay quiet */ try { if (urgent) speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); u.lang = 'en-US'; u.rate = 1; voice ??= speechSynthesis.getVoices().find(v => v.lang === 'en-US' && v.localService); if (voice) u.voice = voice; speechSynthesis.speak(u); } catch {} }, wait * 1000 + 60);
 }
 let toastT; function toast(t, ms = 3500) { const e = $('#toast'); e.textContent = t; e.className = S ? '' : 'low'; e.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => e.hidden = true, ms); }
@@ -80,7 +84,7 @@ async function check(id) {
     ${row(!!map && offline, 'Works with no signal', !map ? 'This ride has no map. Add it again.' : offline ? 'Map and route are on this phone' : 'Close the app and open it once more')}
     ${row(L ? true : loc === 'denied' ? false : null, 'Location', L ? 'Allowed' : loc === 'denied' ? 'Blocked. Turn it on in Settings, Privacy, Location Services.' : 'Needed for directions', L ? '' : 'loc', 'Allow')}
     ${row(M ? true : mc === 'denied' ? false : null, 'Microphone', M ? 'Allowed' : mc === 'denied' ? 'Blocked. Turn it on in Settings.' : 'Needed for notes', M ? '' : 'mic', 'Allow')}
-    ${row(done.sound || null, 'Off-route sound', 'Play it with your headphones on', 'sound', 'Play')}
+    ${row(done.sound || null, 'Sounds', 'Turn silent mode off, put your headphones on, then play left, right and off route', 'sound', 'Play')}
     ${row(!!casa || null, 'Home', casa ? 'Set. Home opens Google Maps.' : 'Not set, so Home goes to the start of the ride', 'casa', casa ? 'Change' : 'Set here')}
     ${row(done.sky || null, 'Weather', 'Look at the forecast before you leave', done.sky ? '' : 'sky', 'Done')}
     <button class="big main" data-do="go">Start ride</button>
@@ -94,7 +98,7 @@ async function check(id) {
     if (a === 'home') await home();
     if (a === 'loc') { await fix(); done.loc = true; await again(); }
     if (a === 'mic') { (await navigator.mediaDevices.getUserMedia({ audio: true })).getTracks().forEach(t => t.stop()); done.mic = true; await again(); }
-    if (a === 'sound') { unlockSound(); say('Off route', 'off', true); done.sound = true; await again(); }
+    if (a === 'sound') { unlockSound(); tone('left', 2); toast('Left turn', 1700); const on = () => !S && !page.hidden; setTimeout(() => { if (on()) { tone('right', 2); toast('Right turn', 1700); } }, 2000); setTimeout(() => { if (on()) { say('Off route', 'off', true); toast('Off route', 2500); } }, 4000); done.sound = true; await again(); }
     if (a === 'casa') { const p = await fix(); await db.put('kv', p, 'home'); await again(); toast('Home is set to where you are now. It stays on this phone.'); }
     if (a === 'sky') { done.sky = true; await again(); }
     if (a === 'go') await start(id);
@@ -108,9 +112,10 @@ const fix = () => new Promise((ok, no) => navigator.geolocation.getCurrentPositi
 async function start(id, { session, practice } = {}) {
   unlockSound();
   if (S) return;
+  talk = !!await db.get('kv', 'talk');
   const ride = id ? await db.get('rides', id) : null, maps = ride ? id : (await db.all('rides'))[0]?.id;
   if (id && !ride) throw new Error('That ride is no longer on this phone.');
-  S = { ride, g: ride && new Guide(ride), mode: await db.get('kv', 'mode') || 'map', exploring: !ride, segs: [[]], pins: [], practice,
+  S = { ride, g: ride && new Guide(ride), mode: await db.get('kv', 'mode') || 'map',  exploring: !ride, segs: [[]], pins: [], practice,
     ses: session || { id: `${practice ? 'practice' : 'ride'}-${Date.now()}`, ride: id, title: ride?.title || 'Exploring', start: Date.now(), practice: !!practice, explores: ride ? [] : [{ from: Date.now() }], events: [] } };
   const me = S;
   if (session) { // pick up where the last fix left off
@@ -160,7 +165,8 @@ function onFix(f) {
       if (e.type === 'back') say('Back on route', 'back', true);
       if (e.type === 'wrong') say('You’re riding the route backwards', 'off', true);
       if (e.type === 'finish') say('That’s the end of the route', 'back');
-      if (e.say) say(e.say);
+      if (e.type === 'turn') turnCue(e);
+      if (e.type === 'surface' && talk) say(e.say);
       if (e.type === 'finish') S.finished = true;
     }
     if (S.st.ev.some(e => ['off', 'back', 'wrong', 'finish'].includes(e.type))) db.put('sessions', S.ses).catch(fail);
@@ -212,7 +218,7 @@ function size() { box.style.setProperty('--sheet', `${S.hgt || 250}px`); if (S.m
 function menu(open = true) {
   put($('#over'), !open ? '' : `<div id="menu" data-a="close"><div><button data-a="home">Home<small>Google Maps</small></button><button data-a="fuel">Fuel<small>Google Maps</small></button>
     ${S.g ? `<button data-a="${S.exploring ? 'rejoin' : 'explore'}">${S.exploring ? 'Follow route' : 'Explore'}<small>${S.exploring ? 'Alerts on' : 'No route alerts'}</small></button><button data-a="whole">Whole route</button>` : ''}
-    <button data-a="mute">${muted ? 'Voice on' : 'Voice off'}<small>Off-route alert ${muted ? '' : 'still '}sounds</small></button><button class="end" data-a="end">End ride</button><button class="wide" data-a="close">Close</button></div></div>`);
+    <button data-a="mute">${talk ? 'Turn voice off' : 'Turn voice on'}<small>${talk ? 'Sounds only' : 'Speak each turn'}</small></button><button class="end" data-a="end">End ride</button><button class="wide" data-a="close">Close</button></div></div>`);
 }
 async function tap(e) {
   const a = (e.target.closest('button,[data-a]') || {}), k = a.id === 'more' ? 'more' : a.id === 'recenter' ? 'center' : a.dataset?.a; if (!k || !S) return;
@@ -227,7 +233,7 @@ async function tap(e) {
     if (k === 'end') { if (!S.sure) { S.sure = true; a.textContent = 'Tap again to end'; setTimeout(() => S && (S.sure = false), 4000); return; } return await end(); }
     menu(false);
     if (k === 'whole') { S.mode = 'map'; draw(); S.map?.whole(S.g); }
-    if (k === 'mute') { muted = !muted; if (muted) speechSynthesis.cancel(); }
+    if (k === 'mute') { talk = !talk; if (!talk) speechSynthesis.cancel(); await db.put('kv', talk, 'talk'); toast(talk ? 'Turns are spoken' : 'Turns are sounds only'); }
     if (k === 'explore') { S.exploring = true; S.ses.explores.push({ from: Date.now(), p: S.f?.p }); S.g.off = false; speechSynthesis.cancel(); if (S.f) S.st = { ...S.st, off: false }; await db.put('sessions', S.ses); toast('Exploring. Your track is being saved.'); S.f ? paint() : draw(); }
     if (k === 'rejoin') { S.exploring = false; const x = S.ses.explores.at(-1); if (x) x.to = Date.now(); Object.assign(S.g, { offSince: null, offCount: 0, backCount: 0 }); await db.put('sessions', S.ses); S.f ? paint() : draw(); }
     if (k === 'home') { const p = await db.get('kv', 'home') || S.g?.at(0); if (!p) return toast('Set Home in the ride check first.'); leave(`daddr=${p[1]},${p[0]}&directionsmode=driving`, `dir/?api=1&travelmode=driving&destination=${p[1]},${p[0]}`); }

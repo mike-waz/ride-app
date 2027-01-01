@@ -16,6 +16,7 @@ const TURN_WORDS = {
   left: 'turn left', right: 'turn right', 'bear-left': 'bear left', 'bear-right': 'bear right',
   'sharp-left': 'make a sharp left', 'sharp-right': 'make a sharp right', uturn: 'turn around', circle: 'go through the circle',
 };
+export const side = t => t.type === 'uturn' ? 'around' : t.type === 'circle' ? (t.deg < 0 ? 'left' : 'right') : t.type.split('-').pop();
 export const turnWords = t => TURN_WORDS[t.type] + (t.type === 'uturn' ? (t.note ? `. ${t.note}` : '') : ` onto ${t.road}`);
 export function miles(m, spoken) {
   const mi = m / MI;
@@ -115,9 +116,9 @@ export class Guide {
         if (toTurn <= near && !this.said.has('n' + i)) {
           this.said.add('n' + i); this.said.add('f' + i);
           const nx = this.ride.turns[i + 1], w = turnWords(turn);
-          ev.push({ type: 'turn', say: w[0].toUpperCase() + w.slice(1) + (nx && nx.m - turn.m < 250 ? `, then ${turnWords(nx)}` : '') });
+          ev.push({ type: 'turn', side: side(turn), say: w[0].toUpperCase() + w.slice(1) + (nx && nx.m - turn.m < 250 ? `, then ${turnWords(nx)}` : '') });
         } else if (toTurn <= far && toTurn > near * 1.4 && along > prev + 15 && !this.said.has('f' + i)) {
-          this.said.add('f' + i); ev.push({ type: 'turn', far: true, say: `In ${miles(toTurn, true)}, ${turnWords(turn)}` });
+          this.said.add('f' + i); ev.push({ type: 'turn', far: true, side: side(turn), say: `In ${miles(toTurn, true)}, ${turnWords(turn)}` });
         }
       }
       this.ride.surfaces.forEach(([a, z, k], i) => {
