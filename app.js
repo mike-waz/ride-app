@@ -131,7 +131,7 @@ async function start(id, { session, practice } = {}) {
   await db.put('sessions', S.ses); await db.put('kv', S.ses.id, 'active');
   page.hidden = true; box.hidden = false;
   box.innerHTML = `<div id="map"></div><div id="credit">© OpenStreetMap contributors</div><div id="top"></div>
-    <button class="round" id="recenter" hidden>Center</button><button class="round" id="more" aria-label="More">${svg(40, 40, '0 0 24 24', '<g fill="currentColor"><circle cx="4" cy="12" r="2.3"/><circle cx="12" cy="12" r="2.3"/><circle cx="20" cy="12" r="2.3"/></g>')}</button>
+    <button class="round" id="recenter" hidden>Center</button><button class="round" id="more" aria-label="More">${svg(28, 28, '0 0 24 24', '<g fill="currentColor"><circle cx="4" cy="12" r="2.3"/><circle cx="12" cy="12" r="2.3"/><circle cx="20" cy="12" r="2.3"/></g>')}</button>
     <div id="sheet"></div><div id="over"></div>`;
   box.onclick = tap; draw(); wake();
   try {
@@ -234,15 +234,15 @@ function draw() {
   let strip = '';
   if (S.g && !off && !S.exploring) { const a = st?.along || 0; strip = `<div id="say">${esc(S.finished ? 'Finished' : S.g.surfaceText(a))}</div><div id="bar">${S.g.strip(a).map(x => `<i class="${x.kind}" style="left:${(x.from * 100).toFixed(1)}%;width:${((x.to - x.from) * 100).toFixed(1)}%"></i>`).join('')}</div>
     <div id="key"><span>Now</span><span><em class="rough"></em>Rough</span><span><em class="gravel"></em>Gravel</span><span><em class="paved"></em>Paved</span><span>10 mi</span></div>`; }
-  const note = `<button class="note" data-a="note">${mic(off ? 38 : 48)}<span>Note</span></button>`, photo = `<button class="photo" data-a="photo">${camera(40)}<span>Photo</span></button>`;
-  put($('#sheet'), strip + (S.exploring && S.g ? `<button class="big" data-a="rejoin">Back to following the route</button>` : '') + `<div class="acts">${off ? '<button class="explore" data-a="explore">I’m exploring<small>Stop the alert</small></button>' + note : note + photo}</div>`);
+  const note = `<button class="note" data-a="note">${mic(28)}<span>Note</span></button>`, photo = `<button class="photo" data-a="photo">${camera(28)}<span>Photo</span></button>`;
+  put($('#sheet'), strip + (S.exploring && S.g ? `<button class="big" data-a="rejoin">Back to following the route</button>` : '') + `<div class="acts">${off ? '<button class="explore" data-a="explore"><span>I’m exploring</span></button>' + note : note + photo}</div>`);
   const hgt = $('#sheet').offsetHeight; if (hgt !== S.hgt) { S.hgt = hgt; size(); }
 }
 function size() { box.style.setProperty('--sheet', `${S.hgt || 250}px`); if (S.map) S.map.bottom = S.hgt; }
 function menu(open = true) {
-  put($('#over'), !open ? '' : `<div id="menu" data-a="close"><div><button data-a="home">Home<small>Google Maps</small></button><button data-a="fuel">Fuel<small>Google Maps</small></button>
-    ${S.g ? `<button data-a="${S.exploring ? 'rejoin' : 'explore'}">${S.exploring ? 'Follow route' : 'Explore'}<small>${S.exploring ? 'Alerts on' : 'No route alerts'}</small></button><button data-a="whole">Whole route</button>` : ''}
-    <button data-a="mute">${talk ? 'Turn voice off' : 'Turn voice on'}<small>${talk ? 'Sounds only' : 'Speak each turn'}</small></button><button class="end" data-a="end">End ride</button><button class="wide" data-a="close">Close</button></div></div>`);
+  put($('#over'), !open ? '' : `<div id="menu" data-a="close"><div><button data-a="home">Home</button><button data-a="fuel">Fuel</button>
+    ${S.g ? `<button data-a="${S.exploring ? 'rejoin' : 'explore'}">${S.exploring ? 'Follow route' : 'Explore'}</button><button data-a="whole">Whole route</button>` : ''}
+    <button data-a="mute">${talk ? 'Turn voice off' : 'Turn voice on'}</button><button class="end" data-a="end">End ride</button><button class="wide" data-a="close">Close</button></div></div>`);
 }
 async function tap(e) {
   const a = (e.target.closest('button,[data-a]') || {}), k = a.id === 'more' ? 'more' : a.id === 'recenter' ? 'center' : a.dataset?.a; if (!k || !S) return;
@@ -275,7 +275,7 @@ const routeMile = m => { if (!S.base) return {}; const x = routeMetres(S.ride, m
 async function record() {
   if (S.rec) return; const me = S, pin = here(), rec = me.rec = { stop() { rec.early = true; me.rec = null; if (S === me) menu(false); } };
   const place = pin.p ? `Pinned to ${pin.road ? `${esc(pin.road)}, mile ${pin.mile.toFixed(1)}` : 'this spot'}` : 'No GPS yet, so no location';
-  const view = (t, live) => `<div id="rec"><h2>${live ? 'Recording note' : 'Starting…'}</h2><div class="t">${num(t)}</div><div class="bars">${'<i></i>'.repeat(20)}</div><p>${place}<br>Stops by itself at 0:30</p><button data-a="stop"><i></i>Stop</button></div>`;
+  const view = (t, live) => `<div id="rec"><h2>${live ? 'Recording note' : 'Starting…'}</h2><div class="t">${num(t)}</div><div class="bars">${'<i></i>'.repeat(20)}</div><p>${place}<br>Stops by itself at 0:30</p><button data-a="stop"><i></i><span>Stop</span></button></div>`;
   put($('#over'), view('0:00', false)); speechSynthesis.cancel(); let stream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: true, autoGainControl: true } });
