@@ -1,5 +1,6 @@
 import { Guide, Simulator, MI, miles, bearing, angle, dist } from './engine.js';
 import * as db from './store.js';
+import { num } from './type.js';
 
 const $ = s => document.querySelector(s), page = $('#page'), box = $('#ride');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -204,9 +205,9 @@ function draw() {
   box.classList.toggle('off', off);
   const arrow = S.mode === 'arrow';
   put($('#top'), off
-    ? `<div id="alert" role="alert"><h1>Off route</h1><div>${S.h == null ? '' : pointer(angle(S.h, bearing(S.f.p, st.near)), 120)}<span><span class="d">${miles(st.d)}</span><span class="r">back to route</span></span></div></div>`
-    : arrow ? `<button id="big" class="${long ? 'long' : ''}" data-a="mode">${h.ic ? h.ic(170) : ''}<span class="d"${h.text ? ' style="font-size:54px;letter-spacing:-1px"' : ''}>${esc(h.d)}</span><span class="r">${esc(h.r)}</span><span class="h">Tap for map</span></button>`
-      : `<button id="card" class="${long ? 'long' : ''}" data-a="mode" aria-label="${esc(h.d)}, ${esc(h.r)}. Tap for arrow view.">${h.ic ? h.ic(76) : ''}<span><span class="d"${h.text ? ' style="font-size:38px"' : ''}>${esc(h.d)}</span><span class="r">${esc(h.r)}</span></span></button>`);
+    ? `<div id="alert" role="alert"><h1>Off route</h1><div>${S.h == null ? '' : pointer(angle(S.h, bearing(S.f.p, st.near)), 120)}<span><span class="d">${num(miles(st.d))}</span><span class="r">back to route</span></span></div></div>`
+    : arrow ? `<button id="big" class="${long ? 'long' : ''}" data-a="mode">${h.ic ? h.ic(170) : ''}<span class="d"${h.text ? ' style="font-size:54px"' : ''}>${h.text ? esc(h.d) : num(h.d)}</span><span class="r">${esc(h.r)}</span><span class="h">Tap for map</span></button>`
+      : `<button id="card" class="${long ? 'long' : ''}" data-a="mode" aria-label="${esc(h.d)}, ${esc(h.r)}. Tap for arrow view.">${h.ic ? h.ic(76) : ''}<span><span class="d"${h.text ? ' style="font-size:38px"' : ''}>${h.text ? esc(h.d) : num(h.d)}</span><span class="r">${esc(h.r)}</span></span></button>`);
   let strip = '';
   if (S.g && !off && !S.exploring) { const a = st?.along || 0; strip = `<div id="say">${esc(S.finished ? 'Finished' : S.g.surfaceText(a))}</div><div id="bar">${S.g.strip(a).map(x => `<i class="${x.kind}" style="left:${(x.from * 100).toFixed(1)}%;width:${((x.to - x.from) * 100).toFixed(1)}%"></i>`).join('')}</div>
     <div id="key"><span>Now</span><span><em class="rough"></em>Rough</span><span><em class="gravel"></em>Gravel</span><span><em class="paved"></em>Paved</span><span>10 mi</span></div>`; }
@@ -250,7 +251,7 @@ function here() {
 async function record() {
   if (S.rec) return; const me = S, pin = here(), rec = me.rec = { stop() { rec.early = true; me.rec = null; if (S === me) menu(false); } };
   const place = pin.p ? `Pinned to ${pin.road ? `${esc(pin.road)}, mile ${pin.mile.toFixed(1)}` : 'this spot'}` : 'No GPS yet, so no location';
-  const view = (t, live) => `<div id="rec"><h2>${live ? 'Recording note' : 'Starting…'}</h2><div class="t">${t}</div><div class="bars">${'<i></i>'.repeat(20)}</div><p>${place}<br>Stops by itself at 0:30</p><button data-a="stop"><i></i>Stop</button></div>`;
+  const view = (t, live) => `<div id="rec"><h2>${live ? 'Recording note' : 'Starting…'}</h2><div class="t">${num(t)}</div><div class="bars">${'<i></i>'.repeat(20)}</div><p>${place}<br>Stops by itself at 0:30</p><button data-a="stop"><i></i>Stop</button></div>`;
   put($('#over'), view('0:00', false)); speechSynthesis.cancel(); let stream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: true, autoGainControl: true } });
@@ -262,7 +263,7 @@ async function record() {
     r.ondataavailable = e => e.data.size && parts.push(e.data); r.start(1000); tone('start');
     rec.stop = () => r.state !== 'inactive' && r.stop(); stream.getTracks()[0].onended = rec.stop;
     put($('#over'), view('0:00', true)); const hist = Array(20).fill(0);
-    const ui = setInterval(() => { const s = (Date.now() - t0) / 1000; if (s >= 30) rec.stop(); const t = $('#rec .t'); if (!t) return; t.textContent = `0:${String(Math.min(30, Math.floor(s))).padStart(2, '0')}`;
+    const ui = setInterval(() => { const s = (Date.now() - t0) / 1000; if (s >= 30) rec.stop(); const t = $('#rec .t'); if (!t) return; put(t, num(`0:${String(Math.min(30, Math.floor(s))).padStart(2, '0')}`));
       if (bars) { bars.an.getByteTimeDomainData(bars); hist.push(Math.min(1, Math.max(...bars.map(v => Math.abs(v - 128))) / 60)); hist.shift(); document.querySelectorAll('#rec .bars i').forEach((b, i) => b.style.height = `${8 + hist[i] * 50}px`); } }, 100);
     try { await done; } finally { clearInterval(ui); }
     const blob = new Blob(parts, { type: r.mimeType || type || 'audio/mp4' }), secs = Math.round((Date.now() - t0) / 100) / 10;
@@ -276,7 +277,7 @@ $('#pickPhoto').onchange = async e => { const f = e.target.files[0]; e.target.va
   try { await db.put('items', { sid: me.ses.id, kind: 'photo', ...pin, type: f.type || 'image/jpeg', data: await f.arrayBuffer() }); if (pin.p) { me.pins.push(pin.p); if (S === me && me.mapOk) me.map.points('pins', me.pins); } toast('Photo saved'); } catch (x) { fail(x); } };
 
 // ---------- keeping the screen on
-let lock; async function wake() { try { lock = await navigator.wakeLock?.request('screen'); } catch {} if (S && !lock) toast('The screen may go dark. Set Auto-Lock to Never for this ride.', 7000); }
+let lock; async function wake() { try { lock = await navigator.wakeLock?.request('screen'); } catch {} if (S && !lock) toast('The screen may go dark. Set Auto-⁠Lock to Never for this ride.', 7000); }
 document.addEventListener('visibilitychange', () => { if (!S) return; if (document.hidden) S.rec?.stop(); else { S.drawn = null; wake(); ac?.resume?.(); } });
 
 // ---------- after the ride
