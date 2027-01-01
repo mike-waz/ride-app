@@ -343,6 +343,19 @@ async function pack(s, pts, items) {
   return new File([db.zip(files)], `${s.title} ${day}.zip`, { type: 'application/zip' });
 }
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(console.error);
+// Saves the app on the phone, and its updates. If that stops partway, start it again.
+async function install() {
+  const rest = ms => new Promise(r => setTimeout(r, ms));
+  for (let i = 0; i < 6; i++) {
+    try {
+      const r = await navigator.serviceWorker.register('sw.js'); if (r.active) await r.update();
+      const w = r.installing || r.waiting; if (!w) return;
+      const end = await Promise.race([new Promise(ok => { const see = () => /activated|redundant/.test(w.state) && ok(w.state); w.addEventListener('statechange', see); see(); }), rest(25000)]);
+      if (end === 'activated') return; if (!end && !r.active) await r.unregister(); // stuck, with nothing saved yet to lose
+    } catch { if (!navigator.onLine) return; }
+    await rest(1000 * (i + 1));
+  }
+}
+if ('serviceWorker' in navigator) install();
 window.rideApp = { addRide, home, check, start, say, get state() { return S; } }; // used by the tests
 home().catch(fail);
