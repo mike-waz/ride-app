@@ -84,7 +84,7 @@ async function check(id) {
     ${row(!!map && offline, 'Works with no signal', !map ? 'This ride has no map. Add it again.' : offline ? 'Map and route are on this phone' : 'Close the app and open it once more')}
     ${row(L ? true : loc === 'denied' ? false : null, 'Location', L ? 'Allowed' : loc === 'denied' ? 'Blocked. Turn it on in Settings, Privacy, Location Services.' : 'Needed for directions', L ? '' : 'loc', 'Allow')}
     ${row(M ? true : mc === 'denied' ? false : null, 'Microphone', M ? 'Allowed' : mc === 'denied' ? 'Blocked. Turn it on in Settings.' : 'Needed for notes', M ? '' : 'mic', 'Allow')}
-    ${row(done.sound || null, 'Sounds', 'Turn silent mode off, put your headphones on, then play left, right and off route', 'sound', 'Play')}
+    ${row(done.sound || null, 'Sounds', 'Silent mode off, headphones on', 'sound', 'Play')}
     ${row(!!casa || null, 'Home', casa ? 'Set. Home opens Google Maps.' : 'Not set, so Home goes to the start of the ride', 'casa', casa ? 'Change' : 'Set here')}
     ${row(done.sky || null, 'Weather', 'Look at the forecast before you leave', done.sky ? '' : 'sky', 'Done')}
     <button class="big main" data-do="go">Start ride</button>
