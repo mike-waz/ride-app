@@ -25,8 +25,33 @@ const camera = s => svg(s, s, '0 0 24 24', '<path d="M3 8a2 2 0 0 1 2-2h3l1.5-2.
 
 // ---------- sound
 let ac, talk = false, voice = null; // talk: also speak turns and surfaces. Off-route lines are always spoken.
+// Tells iPhone how the app uses sound: 'ambient' plays over music, 'play-and-record' opens the microphone
+const session = t => { try { if (navigator.audioSession) navigator.audioSession.type = t; } catch {} };
+// iPhone can stall the sound system when a headset switches to its microphone. A fresh one takes over once it runs.
+async function newSound() {
+  const old = ac; let fresh; try { fresh = new (window.AudioContext || window.webkitAudioContext)(); fresh.resume().catch(() => {}); } catch { return false; }
+  if (!old) ac = fresh;
+  for (let i = 0; i < 12 && fresh.state !== 'running'; i++) await new Promise(r => setTimeout(r, 50));
+  if (fresh.state !== 'running') { if (old) fresh.close().catch(() => {}); return false; }
+  ac = fresh; old?.close?.().catch?.(() => {}); watch.beat = null; watch.bad = 0; if (watch.deaf) { watch.deaf = false; $('#toast').hidden = true; }
+  S?.rec?.attach?.(); return true;
+}
+const watch = { beat: null, bad: 0, deaf: false }; // is the sound clock still ticking?
+setInterval(() => {
+  if (!S || !ac || document.hidden) { watch.beat = null; return; }
+  const ok = ac.state === 'running' && ac.currentTime !== watch.beat; watch.beat = ac.currentTime; if (ok) { watch.bad = 0; return; }
+  ac.resume?.().catch?.(() => {}); watch.bad++;
+  if (watch.bad % 3 === 2) newSound().then(good => { if (!good && S && !watch.deaf) { watch.deaf = true; toast('Sound has stopped. Tap the screen to turn it back on.', 1e8); } });
+}, 1500);
+document.addEventListener('click', () => { if (S && ac && (watch.deaf || ac.state !== 'running')) newSound().then(ok => ok && !S?.rec && tone('stop')); }, true);
+let micAsked = false; // iPhone asks again each time the app is opened, so get it over with before riding
+async function askMic() {
+  if (micAsked || await perm('microphone') === 'granted') return; micAsked = true; const me = S;
+  try { session('play-and-record'); (await navigator.mediaDevices.getUserMedia({ audio: true })).getTracks().forEach(t => t.stop()); } catch (e) { if (S === me) toast('The microphone is blocked, so notes won’t record.', 6000); }
+  if (!S?.rec) { session('ambient'); newSound(); }
+}
 function unlockSound() { // phones only allow sound after a tap
-  try { ac ??= new (window.AudioContext || window.webkitAudioContext)(); ac.resume(); } catch {}
+  session('ambient'); if (ac?.state === 'running') ac.resume(); else newSound();
   try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); } catch {}
 }
 const TONES = { off: [[880, 0, .16], [587, .18, .16], [880, .36, .16], [587, .54, .3]], back: [[523, 0, .1], [659, .11, .1], [784, .22, .1], [1047, .33, .28]],
@@ -73,6 +98,19 @@ async function addRide(blob) {
   await db.put('rides', r); navigator.storage?.persist?.().catch(() => {}); return r;
 }
 
+// ---------- the trip note, for reading on the way
+const inline = t => esc(t).replace(/\[([^\]]*)\]\((https:[^)\s]+)\)/g, (_, a, u) => `<a href="${u}" target="_blank" rel="noopener">${a}</a>`).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/\b(\d{3}-\d{3}-\d{4})\b/g, '<a href="tel:$1">$1</a>');
+function noteHtml(text) {
+  let out = '', list = '', open = false; const shut = () => { if (list) out += `</${list}>`; list = ''; };
+  for (const l of text.split('\n')) { let m;
+    if ((m = l.match(/^## +(.*)/))) { shut(); out += `${open ? '</details>' : ''}<details name="trip"${open ? '' : ' open'}><summary>${inline(m[1])}</summary>`; open = true; }
+    else if ((m = l.match(/^#{3,4} +(.*)/))) { shut(); out += `<h3>${inline(m[1])}</h3>`; }
+    else if ((m = l.match(/^(\s*)(-|\d+\.) +(.*)/))) { const k = m[2] === '-' ? 'ul' : 'ol'; if (!m[1] && list !== k) { shut(); out += `<${k}>`; list = k; } if (m[3].trim()) out += `<li${m[1] ? ' class="in"' : ''}>${inline(m[3])}</li>`; }
+    else if (l.trim()) { shut(); out += `<p>${inline(l)}</p>`; } }
+  shut(); return out + (open ? '</details>' : '');
+}
+function readNote(r, into, back) { if (!watch.deaf) $('#toast').hidden = true; into.innerHTML = `<div id="trip"><header><h2>${esc(r.title)}</h2><button data-a="close" aria-label="Close trip notes">Close</button></header><div>${noteHtml(r.note)}</div></div>`; into._h = null; if (back) into.querySelector('button').onclick = e => { e.stopPropagation(); back(); }; }
+
 // ---------- ride check
 const perm = async name => { try { return (await navigator.permissions.query({ name })).state; } catch { return 'prompt'; } };
 async function check(id) {
@@ -82,6 +120,7 @@ async function check(id) {
   const row = (ok, title, text, act, label) => `<div class="check ${ok === true ? 'ok' : ok === false ? 'bad' : ''}"><i>${ok === true ? '✓' : ok === false ? '!' : '?'}</i><div><b>${title}</b><span>${text}</span></div>${act ? `<button data-do="${act}">${label}</button>` : ''}</div>`;
   const L = loc === 'granted' || done.loc, M = mc === 'granted' || done.mic;
   page.innerHTML = `<button class="back" data-do="home">‹ Rides</button><h1>${esc(r.title)}</h1><p class="soft">${Math.round(r.miles)} miles, ${r.unpaved} unpaved</p>
+    ${r.note ? '<button class="big" data-do="note">Trip notes</button>' : ''}
     <h2>Ride check</h2>
     ${row(!!map && offline, 'Works with no signal', !map ? 'This ride has no map. Add it again.' : offline ? 'Map and route are on this phone' : 'Close the app and open it once more')}
     ${r.net ? '' : row(false, 'Directions from where you are', 'Add the newer file for this ride')}
@@ -100,10 +139,11 @@ async function check(id) {
   page.onclick = async e => { const b = e.target.closest('button'), a = b?.dataset.do; if (!a) return; try {
     if (a === 'home') await home();
     if (a === 'loc') { await fix(); done.loc = true; await again(); }
-    if (a === 'mic') { (await navigator.mediaDevices.getUserMedia({ audio: true })).getTracks().forEach(t => t.stop()); done.mic = true; await again(); }
+    if (a === 'mic') { session('play-and-record'); micAsked = true; (await navigator.mediaDevices.getUserMedia({ audio: true })).getTracks().forEach(t => t.stop()); session('ambient'); newSound(); done.mic = true; await again(); }
     if (a === 'sound') { unlockSound(); tone('left', 2); toast('Left turn', 1700); const on = () => !S && !page.hidden; setTimeout(() => { if (on()) { tone('right', 2); toast('Right turn', 1700); } }, 2000); setTimeout(() => { if (on()) { say('Off route', 'off', true); toast('Off route', 2500); } }, 4000); done.sound = true; await again(); }
     if (a === 'casa') { const p = await fix(); await db.put('kv', p, 'home'); await again(); toast('Home is set to where you are now. It stays on this phone.'); }
     if (a === 'sky') { done.sky = true; await again(); }
+    if (a === 'note') { const at = page.scrollTop; readNote(r, page, () => { check.top = at; check(id).catch(fail); }); page.scrollTop = 0; }
     if (a === 'go') await start(id);
     if (a === 'practice') await start(id, { practice: {} });
     if (a === 'remove') { if (!sure) { sure = true; b.textContent = 'Tap again to remove'; return; } await db.del('rides', id); await db.del('maps', id); await home(); }
@@ -147,6 +187,7 @@ async function start(id, { session, practice } = {}) {
     S.watch = navigator.geolocation.watchPosition(p => { const c = p.coords; onFix({ p: [c.longitude, c.latitude], acc: c.accuracy, heading: c.heading, speed: c.speed, alt: c.altitude, t: p.timestamp / 1000 }); },
       e => { if (S) { S.gpsError = e.code === 1 ? 'Location is blocked' : 'Looking for GPS'; if (e.code === 1) S.f = null; draw(); } }, { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
   }
+  if (!practice) askMic();
   S.tick = setInterval(() => { if (S && !S.practice && S.f && Date.now() - S.seen > (S.f.speed > 2 ? 8000 : 60000) && /* a parked phone may stop reporting */ !S.stale) { S.stale = true; draw(); } }, 1000);
 }
 function simulate() {
@@ -185,6 +226,7 @@ function onFix(f) {
     if (S.base && !S.exploring && S.g.along < S.ride.lead && S.st.ev.some(e => e.type === 'off' || e.type === 'wrong') && replan(f)) S.st = S.g.update(f);
     for (const e of S.st.ev) {
       if (e.type !== 'turn' && e.type !== 'surface') S.ses.events.push({ type: e.type, t: f.t, p: f.p });
+      if (e.type === 'off' && $('#over #trip')) menu(false); // the alert must be seen
       if (e.type === 'off') say(e.again ? `Still off route. ${offWords()}` : `Off route. ${offWords()}`, 'off', true);
       if (e.type === 'back') say('Back on route', 'back', true);
       if (e.type === 'wrong') say('You’re riding the route backwards', 'off', true);
@@ -242,10 +284,11 @@ function size() { box.style.setProperty('--sheet', `${S.hgt || 250}px`); if (S.m
 function menu(open = true) {
   put($('#over'), !open ? '' : `<div id="menu" data-a="close"><div><button data-a="home">Home</button><button data-a="fuel">Fuel</button>
     ${S.g ? `<button data-a="${S.exploring ? 'rejoin' : 'explore'}">${S.exploring ? 'Follow route' : 'Explore'}</button><button data-a="whole">Whole route</button>` : ''}
-    <button data-a="mute">${talk ? 'Turn voice off' : 'Turn voice on'}</button><button class="end" data-a="end">End ride</button><button class="wide" data-a="close">Close</button></div></div>`);
+    <button data-a="mute">${talk ? 'Turn voice off' : 'Turn voice on'}</button>${S.ride?.note ? '<button data-a="trip">Trip notes</button>' : ''}<button class="end" data-a="end">End ride</button><button class="${S.ride?.note ? 'shut' : 'wide'}" data-a="close">Close</button></div></div>`);
 }
 async function tap(e) {
   const a = (e.target.closest('button,[data-a]') || {}), k = a.id === 'more' ? 'more' : a.id === 'recenter' ? 'center' : a.dataset?.a; if (!k || !S) return;
+  if (e.target.closest('#trip') && k !== 'close') return;
   if (k === 'close' && e.target.closest('#menu>div') && !e.target.closest('button')) return;
   try {
     if (k === 'more') return menu();
@@ -255,6 +298,7 @@ async function tap(e) {
     if (k === 'photo') { S.shot = here(); return $('#pickPhoto').click(); }
     if (k === 'mode') { S.mode = S.mode === 'map' ? 'arrow' : 'map'; draw(); return await db.put('kv', S.mode, 'mode'); }
     if (k === 'end') { if (!S.sure) { S.sure = true; a.textContent = 'Tap again to end'; setTimeout(() => S && (S.sure = false), 4000); return; } return await end(); }
+    if (k === 'trip') return readNote(S.ride, $('#over'));
     menu(false);
     if (k === 'whole') { S.mode = 'map'; draw(); S.map?.whole(S.g); }
     if (k === 'mute') { talk = !talk; if (!talk) speechSynthesis.cancel(); await db.put('kv', talk, 'talk'); toast(talk ? 'Turns are spoken' : 'Turns are sounds only'); }
@@ -272,30 +316,39 @@ function here() {
   return { at: Date.now(), p: f.p, acc: Math.round(f.acc), heading: S.h == null ? null : Math.round(S.h), ...(st?.joined ? { mile: +(st.along / MI).toFixed(2), ...routeMile(st.along), road: st.on ? S.g.roadAt(st.along) : null, offRoute: !st.on, feetFromRoute: Math.round(st.d / .3048), near: st.near } : {}), exploring: S.exploring };
 }
 const routeMile = m => { if (!S.base) return {}; const x = routeMetres(S.ride, m); return { routeMile: x == null ? null : +(x / MI).toFixed(2) }; };
+const NOTE_MAX = 90, clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 async function record() {
   if (S.rec) return; const me = S, pin = here(), rec = me.rec = { stop() { rec.early = true; me.rec = null; if (S === me) menu(false); } };
   const place = pin.p ? `Pinned to ${pin.road ? `${esc(pin.road)}, mile ${pin.mile.toFixed(1)}` : 'this spot'}` : 'No GPS yet, so no location';
-  const view = (t, live) => `<div id="rec"><h2>${live ? 'Recording note' : 'Starting…'}</h2><div class="t">${num(t)}</div><div class="bars">${'<i></i>'.repeat(20)}</div><p>${place}<br>Stops by itself at 0:30</p><button data-a="stop"><i></i><span>Stop</span></button></div>`;
+  const view = (t, live) => `<div id="rec"><h2>${live ? 'Recording note' : 'Starting…'}</h2><div class="t">${num(t)}</div><div class="bars">${'<i></i>'.repeat(20)}</div><p>${place}<br><span id="left">Stops by itself at ${clock(NOTE_MAX)}</span></p><button data-a="stop"><i></i><span>Stop</span></button></div>`;
   put($('#over'), view('0:00', false)); speechSynthesis.cancel(); let stream;
   try {
+    session('play-and-record'); micAsked = true;
     stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: true, autoGainControl: true } });
     if (rec.early) return; // Stop was tapped before the microphone opened
     const type = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'].find(t => MediaRecorder.isTypeSupported(t)), r = new MediaRecorder(stream, type ? { mimeType: type } : {}), parts = [];
-    const t0 = Date.now(); let bars = null;
-    try { const an = ac.createAnalyser(); an.fftSize = 256; me.src = ac.createMediaStreamSource(stream); me.src.connect(an); bars = new Uint8Array(an.fftSize); bars.an = an; } catch {}
+    // a headset takes a moment to switch to its microphone; starting before then loses the first words
+    const ear = stream.getAudioTracks()[0]; for (let i = 0; i < 50 && ear.muted && !rec.early; i++) await new Promise(r => setTimeout(r, 100));
+    if (rec.early) return;
+    const t0 = Date.now(); let bars = null, warned = false;
+    rec.attach = () => { bars = null; try { me.src?.disconnect(); const an = ac.createAnalyser(); an.fftSize = 256; me.src = ac.createMediaStreamSource(stream); me.src.connect(an); bars = new Uint8Array(an.fftSize); bars.an = an; } catch {} };
+    if (ac?.state === 'running') rec.attach(); else newSound();
     const done = new Promise((ok, no) => { r.onstop = ok; r.onerror = e => no(e.error || new Error('Recording failed.')); });
     r.ondataavailable = e => e.data.size && parts.push(e.data); r.start(1000); tone('start');
     rec.stop = () => r.state !== 'inactive' && r.stop(); stream.getTracks()[0].onended = rec.stop;
     put($('#over'), view('0:00', true)); const hist = Array(20).fill(0);
-    const ui = setInterval(() => { const s = (Date.now() - t0) / 1000; if (s >= 30) rec.stop(); const t = $('#rec .t'); if (!t) return; put(t, num(`0:${String(Math.min(30, Math.floor(s))).padStart(2, '0')}`));
+    const ui = setInterval(() => { const s = (Date.now() - t0) / 1000; if (s >= NOTE_MAX) rec.stop(); if (s >= NOTE_MAX - 10 && !warned) { warned = true; tone('start', 2); }
+      const t = $('#rec .t'); if (!t) return; put(t, num(clock(Math.min(NOTE_MAX, s)))); put($('#left'), ear.muted ? 'The microphone is paused' : warned ? `Stops in ${Math.max(0, Math.ceil(NOTE_MAX - s))} seconds` : `Stops by itself at ${clock(NOTE_MAX)}`);
+      $('#rec .bars').style.visibility = bars && ac.state === 'running' ? '' : 'hidden'; // never show bars that aren't listening
       if (bars) { bars.an.getByteTimeDomainData(bars); hist.push(Math.min(1, Math.max(...bars.map(v => Math.abs(v - 128))) / 60)); hist.shift(); document.querySelectorAll('#rec .bars i').forEach((b, i) => b.style.height = `${8 + hist[i] * 50}px`); } }, 100);
     try { await done; } finally { clearInterval(ui); }
     const blob = new Blob(parts, { type: r.mimeType || type || 'audio/mp4' }), secs = Math.round((Date.now() - t0) / 100) / 10;
     if (!blob.size) throw new Error('Nothing was recorded. Try again.');
     await db.put('items', { sid: me.ses.id, kind: 'note', ...pin, secs, type: blob.type, data: await blob.arrayBuffer() });
-    if (pin.p) { me.pins.push(pin.p); if (S === me && me.mapOk) me.map.points('pins', me.pins); } tone('stop'); toast('Note saved');
+    if (pin.p) { me.pins.push(pin.p); if (S === me && me.mapOk) me.map.points('pins', me.pins); } me.saved = true; toast('Note saved');
   } catch (e) { if (!rec.early) fail(e.name === 'NotAllowedError' ? new Error('The microphone is blocked. Allow it in the phone’s Settings.') : e); }
-  finally { stream?.getTracks().forEach(t => t.stop()); try { me.src?.disconnect(); } catch {} if (me.rec === rec) { me.rec = null; if (S === me) menu(false); } }
+  finally { stream?.getTracks().forEach(t => t.stop()); try { me.src?.disconnect(); } catch {} if (me.rec === rec) { me.rec = null; if (S === me) menu(false); }
+    session('ambient'); await newSound(); if (me.saved) { me.saved = false; tone('stop'); } } // hand the headset back to music
 }
 $('#pickPhoto').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f || !S) return; const me = S, pin = S.shot || here();
   try { await db.put('items', { sid: me.ses.id, kind: 'photo', ...pin, type: f.type || 'image/jpeg', data: await f.arrayBuffer() }); if (pin.p) { me.pins.push(pin.p); if (S === me && me.mapOk) me.map.points('pins', me.pins); } toast('Photo saved'); } catch (x) { fail(x); } };
@@ -357,5 +410,5 @@ async function install() {
   }
 }
 if ('serviceWorker' in navigator) install();
-window.rideApp = { addRide, home, check, start, say, get state() { return S; } }; // used by the tests
+window.rideApp = { get sound() { return ac; }, addRide, home, check, start, say, get state() { return S; } }; // used by the tests
 home().catch(fail);
