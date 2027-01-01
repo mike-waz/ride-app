@@ -1,4 +1,5 @@
 import { Guide, Simulator, MI, miles, bearing, angle, dist } from './engine.js';
+import { startFrom, routeMetres } from './net.js';
 import * as db from './store.js';
 import { num } from './type.js';
 
@@ -83,6 +84,7 @@ async function check(id) {
   page.innerHTML = `<button class="back" data-do="home">‹ Rides</button><h1>${esc(r.title)}</h1><p class="soft">${Math.round(r.miles)} miles, ${r.unpaved} unpaved</p>
     <h2>Ride check</h2>
     ${row(!!map && offline, 'Works with no signal', !map ? 'This ride has no map. Add it again.' : offline ? 'Map and route are on this phone' : 'Close the app and open it once more')}
+    ${r.net ? '' : row(false, 'Directions from where you are', 'Add the newer file for this ride')}
     ${row(L ? true : loc === 'denied' ? false : null, 'Location', L ? 'Allowed' : loc === 'denied' ? 'Blocked. Turn it on in Settings, Privacy, Location Services.' : 'Needed for directions', L ? '' : 'loc', 'Allow')}
     ${row(M ? true : mc === 'denied' ? false : null, 'Microphone', M ? 'Allowed' : mc === 'denied' ? 'Blocked. Turn it on in Settings.' : 'Needed for notes', M ? '' : 'mic', 'Allow')}
     ${row(done.sound || null, 'Sounds', 'Silent mode off, headphones on', 'sound', 'Play')}
@@ -119,10 +121,12 @@ async function start(id, { session, practice } = {}) {
   S = { ride, g: ride && new Guide(ride), mode: await db.get('kv', 'mode') || 'map',  exploring: !ride, segs: [[]], pins: [], practice,
     ses: session || { id: `${practice ? 'practice' : 'ride'}-${Date.now()}`, ride: id, title: ride?.title || 'Exploring', start: Date.now(), practice: !!practice, explores: ride ? [] : [{ from: Date.now() }], events: [] } };
   const me = S;
+  if (session?.from) plan(session.from, session.home, session.fromDir); // the way from where this ride began
   if (session) { // pick up where the last fix left off
     const pts = await db.bySession('points', session.id); S.segs = split(pts); S.segs.push([]);
     S.pins = (await db.bySession('items', session.id)).filter(i => i.p).map(i => i.p); S.exploring = !ride || !!session.explores.find(x => !x.to);
-    const last = pts.at(-1); if (S.g && last?.m != null) { S.g.along = S.g.peak = last.m; S.g.joined = true; }
+    const on = pts.filter(q => q.m != null), last = on.findLast(q => q.t >= (session.fromT || 0)); // distances before a new way there no longer apply
+    if (S.g && on.length) S.g.joined = true; if (S.g && last) S.g.along = S.g.peak = last.m;
   }
   await db.put('sessions', S.ses); await db.put('kv', S.ses.id, 'active');
   page.hidden = true; box.hidden = false;
@@ -150,6 +154,24 @@ function simulate() {
   const sim = new Simulator(g, { speed: 18, from: o.from ?? before, detours: o.detours ?? [{ at: t.m, heading: bearing(g.at(t.m - 60), g.at(t.m - 5)), length: 550 }] });
   const t0 = Date.now() / 1000; S.sim = setInterval(() => { if (!S) return; for (let i = 0; i < (o.x || 1); i++) { const f = sim.step(1); onFix({ ...f, t: t0 + f.t }); if (f.end) return clearInterval(S.sim); } }, 1000);
 }
+// Rebuild the ride to begin at p and finish back at home. Until then it begins where the ride file does.
+function plan(p, home, heading) {
+  let r = null; try { r = startFrom(S.base ?? S.ride, p, { home, heading }); } catch (e) { console.error(e); }
+  if (!r) return false;
+  S.ses.fromDir = heading ?? null; S.base ??= S.ride; S.ride = r; S.g = new Guide(r); S.drawn = null; return true;
+}
+function planFix(f) {
+  if (S.practice || S.exploring || !S.g || f.acc > 100) return;
+  if (!S.ses.planned) { S.ses.planned = true; if (plan(f.p, f.p, f.speed > 2.5 ? f.heading : null)) { S.ses.from = S.ses.home = f.p; S.ses.fromT = f.t; } db.put('sessions', S.ses).catch(fail); return; }
+  // On the way to the route, a different road just gets a new way there. The off-route alert is for the route itself.
+  const g = S.g, lost = !g.joined && S.base && dist(S.ses.from, f.p) > 120 && g.locate(f.p).d > 60;
+  if (lost) replan(f);
+}
+function replan(f) {
+  if (S.replanned && f.t - S.replanned < 10) return false; S.replanned = f.t; const joined = S.g.joined;
+  if (!plan(f.p, S.ses.home, f.speed > 2.5 ? f.heading : null)) return false;
+  S.g.joined = joined; S.ses.from = f.p; S.ses.fromT = f.t; db.put('sessions', S.ses).catch(fail); if (joined) toast('New way to the route'); return true;
+}
 function split(pts) { const out = [[]]; pts.forEach((q, i) => { if (i && q.t - pts[i - 1].t > 30 && dist(q.p, pts[i - 1].p) > 150) out.push([]); out.at(-1).push(q.p); }); return out; }
 function onFix(f) {
   if (!S || S.ending) return; const prev = S.f; S.seen = Date.now(); S.stale = false; S.gpsError = null;
@@ -159,7 +181,8 @@ function onFix(f) {
   if (f.heading == null || Number.isNaN(f.heading) || f.speed < 1.5) f.heading = prev && f.speed >= 1.5 && dist(prev.p, f.p) > 4 ? bearing(prev.p, f.p) : S.h ?? null;
   S.h = f.heading; S.f = f;
   if (S.g) {
-    S.st = S.g.update(f, S.exploring);
+    planFix(f); S.st = S.g.update(f, S.exploring);
+    if (S.base && !S.exploring && S.g.along < S.ride.lead && S.st.ev.some(e => e.type === 'off' || e.type === 'wrong') && replan(f)) S.st = S.g.update(f);
     for (const e of S.st.ev) {
       if (e.type !== 'turn' && e.type !== 'surface') S.ses.events.push({ type: e.type, t: f.t, p: f.p });
       if (e.type === 'off') say(e.again ? `Still off route. ${offWords()}` : `Off route. ${offWords()}`, 'off', true);
@@ -193,7 +216,7 @@ function head() {
   const st = S.st;
   if (S.gpsError || !S.f || S.stale) return { ic: '', d: 'No GPS', r: S.gpsError || (S.stale ? 'Waiting for a signal' : 'Looking for you'), text: true };
   if (S.exploring) return st && !st.on ? { ic: n => pointer(S.h == null ? 0 : angle(S.h, bearing(S.f.p, st.near)), n), d: miles(st.d), r: 'Exploring. Route this way.' } : { ic: '', d: 'Exploring', r: S.g ? 'On your route' : 'Recording your track', text: true };
-  if (!st.joined) return { ic: n => pointer(S.h == null ? 0 : angle(S.h, bearing(S.f.p, st.near)), n), d: miles(st.d), r: 'to the route' };
+  if (!st.joined) return { ic: n => pointer(S.h == null ? 0 : angle(S.h, bearing(S.f.p, st.near)), n), d: miles(st.d), r: S.base ? 'to the road' : 'to the route' };
   if (st.wrong) return { ic: n => icon('uturn', n), d: 'Turn around', r: 'You’re riding the route backwards', text: true };
   if (S.finished) return { ic: n => icon('finish', n), d: 'Finished', r: 'End of the route', text: true };
   if (!st.turn) return { ic: n => icon('finish', n), d: miles(st.left), r: 'to the finish' };
@@ -246,8 +269,9 @@ function leave(app, web) { const url = iOS ? `comgooglemaps://?${app}` : `https:
 // ---------- notes and photos
 function here() {
   const f = S.f, st = S.st; if (!f) return { at: Date.now() };
-  return { at: Date.now(), p: f.p, acc: Math.round(f.acc), heading: S.h == null ? null : Math.round(S.h), ...(st?.joined ? { mile: +(st.along / MI).toFixed(2), road: st.on ? S.g.roadAt(st.along) : null, offRoute: !st.on, feetFromRoute: Math.round(st.d / .3048), near: st.near } : {}), exploring: S.exploring };
+  return { at: Date.now(), p: f.p, acc: Math.round(f.acc), heading: S.h == null ? null : Math.round(S.h), ...(st?.joined ? { mile: +(st.along / MI).toFixed(2), ...routeMile(st.along), road: st.on ? S.g.roadAt(st.along) : null, offRoute: !st.on, feetFromRoute: Math.round(st.d / .3048), near: st.near } : {}), exploring: S.exploring };
 }
+const routeMile = m => { if (!S.base) return {}; const x = routeMetres(S.ride, m); return { routeMile: x == null ? null : +(x / MI).toFixed(2) }; };
 async function record() {
   if (S.rec) return; const me = S, pin = here(), rec = me.rec = { stop() { rec.early = true; me.rec = null; if (S === me) menu(false); } };
   const place = pin.p ? `Pinned to ${pin.road ? `${esc(pin.road)}, mile ${pin.mile.toFixed(1)}` : 'this spot'}` : 'No GPS yet, so no location';
